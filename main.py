@@ -1,45 +1,58 @@
 #!/usr/bin/env python3
 """Entry point for THE SUNDAY GAZETTE (news-image-20261129).
 
-Stdlib only — the make.fun grader image has no Pillow. The broadsheet
-was pre-rendered at build time to entry.png next to this file; this
-program only validates the PNG and copies it to $MAKEFUN_OUTPUT_DIR.
-It never deletes the output directory.
+Stdlib only — the grading image has no Pillow, so this program never
+imports it. The broadsheet was pre-rendered at build time to entry.png
+beside this file; this program only checks that file and copies it to
+$MAKEFUN_OUTPUT_DIR. It never deletes the output directory itself.
 """
+
 import os
 import shutil
 import struct
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SRC = os.path.join(HERE, "entry.png")
+SOURCE = os.path.join(HERE, "entry.png")
+MAX_BYTES = 1024 * 1024
+MAX_SIDE = 1024
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
-def fail(msg):
-    print("error: " + msg, file=sys.stderr)
+def die(message):
+    print("error: " + message, file=sys.stderr)
     return 1
 
 
+def read_size(data):
+    width, height = struct.unpack(">II", data[16:24])
+    return width, height
+
+
 def main():
+    if not os.path.isfile(SOURCE):
+        return die("entry.png missing next to main.py")
+    with open(SOURCE, "rb") as handle:
+        data = handle.read()
+    if len(data) > MAX_BYTES:
+        return die("entry.png over 1 MiB: %d bytes" % len(data))
+    if data[:8] != PNG_MAGIC:
+        return die("entry.png is not a PNG file")
+    if data[12:16] != b"IHDR":
+        return die("entry.png has no IHDR chunk first")
+    width, height = read_size(data)
+    if width > MAX_SIDE or height > MAX_SIDE:
+        return die("entry.png too large: %dx%d" % (width, height))
+    if data[-8:-4] != b"IEND":
+        return die("entry.png has no IEND tail")
     out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
-    if not os.path.isfile(SRC):
-        return fail("entry.png missing next to main.py")
-    data = open(SRC, "rb").read()
-    if len(data) > 1024 * 1024:
-        return fail("entry.png over 1 MiB: %d bytes" % len(data))
-    if data[:8] != b"\x89PNG\r\n\x1a\n":
-        return fail("entry.png is not a PNG (bad signature)")
-    if len(data) < 33 or data[12:16] != b"IHDR":
-        return fail("entry.png has no IHDR chunk")
-    w, h = struct.unpack(">II", data[16:24])
-    if (w, h) != (1024, 1024):
-        return fail("entry.png is %dx%d, expected 1024x1024" % (w, h))
-    if data[-12:] != b"\x00\x00\x00\x00IEND\xaeB`\x82":
-        return fail("entry.png has no valid IEND tail")
     os.makedirs(out_dir, exist_ok=True)
-    dst = os.path.join(out_dir, "entry.png")
-    shutil.copyfile(SRC, dst)
-    print("wrote %s (%d bytes, %dx%d)" % (dst, len(data), w, h))
+    target = os.path.join(out_dir, "entry.png")
+    shutil.copyfile(SOURCE, target)
+    with open(target, "rb") as handle:
+        copied = handle.read()
+    if copied != data:
+        return die("copied entry.png does not match the source")
     return 0
 
 
